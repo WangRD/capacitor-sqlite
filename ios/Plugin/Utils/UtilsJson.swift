@@ -475,17 +475,19 @@ class UtilsJson {
 
     // MARK: encryptDictionaryToBase64
 
-    class func encryptDictionaryToBase64(_ dictionary: [String: Any], forAccount account: String) throws -> String {
+    class func encryptDictionaryToBase64(
+        _ dictionary: [String: Any],
+        forKeychainService keychainService: String
+    ) throws -> String {
         // Encryption using Swift Crypto and Keychain-stored passphrase
 
         let jsonData = try JSONSerialization.data(withJSONObject: dictionary)
 
-        let isPassPhrase = try UtilsSecret.isPassphrase(account: account)
-        if !isPassPhrase {
+        guard let passphrase = try UtilsSecret.getPassphrase(
+            service: keychainService) else {
             throw UtilsJsonError.encryptDictionaryToBase64(
                 message: "No passphrase stored")
         }
-        let passphrase = UtilsSecret.getPassphrase(account: account)
         // Generate a constant salt
         let salt = Data(mSalt.utf8)
 
@@ -518,19 +520,18 @@ class UtilsJson {
     // MARK: decrypt DictionaryToBase64
 
     class func decryptBase64ToDictionary(_ base64String: String,
-                                         forAccount account: String)
+                                         forKeychainService keychainService: String)
     throws -> [String: Any] {
         guard let data = Data(base64Encoded: base64String) else {
             throw UtilsJsonError.decryptBase64ToDictionary(
                 message: "Conversion from Base64 to Dictionary failed")
 
         }
-        let isPassPhrase = try UtilsSecret.isPassphrase(account: account)
-        if !isPassPhrase {
+        guard let passphrase = try UtilsSecret.getPassphrase(
+            service: keychainService) else {
             throw UtilsJsonError.decryptBase64ToDictionary(
                 message: "No passphrase stored")
         }
-        let passphrase = UtilsSecret.getPassphrase(account: account)
         // Generate a constant salt
         let salt = Data(mSalt.utf8)
 

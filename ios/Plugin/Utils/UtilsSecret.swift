@@ -9,7 +9,7 @@
 import Foundation
 
 enum UtilsSecretError: Error {
-    case prefixPassphrase(message: String)
+    case keychain(message: String)
     case setPassphrase(message: String)
     case changePassphrase(message: String)
     case setEncryptionSecret(message: String)
@@ -18,49 +18,45 @@ enum UtilsSecretError: Error {
     case checkEncryptionSecret(message: String)
 }
 
-let oldAccount: String = "CapacitorSQLitePlugin"
+let databaseKeyAccount: String = "database-key.v1"
 
 class UtilsSecret {
 
     // MARK: - IsPassphrase
 
-    class func isPassphrase(account: String) throws -> Bool {
-
-        if !getPassphrase(account: account).isEmpty {
-            return true
-        }
-        if !getPassphrase(account: oldAccount).isEmpty {
-            let passphrase = getPassphrase(account: oldAccount)
-            do {
-                try setPassphrase(account: account, passphrase: passphrase)
-                return true
-            } catch UtilsSecretError.prefixPassphrase(let message) {
-                throw UtilsSecretError.changePassphrase(message: message)
-            }
-        }
-        return false
+    class func isPassphrase(service: String) throws -> Bool {
+        return try getPassphrase(service: service) != nil
     }
 
     // MARK: - GetPassphrase
 
-    class func getPassphrase(account: String) -> String {
-        let kcw = KeychainWrapper()
-        if let password = try? kcw.getGenericPasswordFor(
-            account: account,
-            service: "unlockSecret") {
-            return password
+    class func getPassphrase(service: String) throws -> String? {
+        guard !service.isEmpty else {
+            throw UtilsSecretError.keychain(
+                message: "Keychain service must not be empty")
         }
-        return ""
+        let kcw = KeychainWrapper()
+        do {
+            return try kcw.getGenericPasswordFor(
+                account: databaseKeyAccount,
+                service: service)
+        } catch let error as KeychainWrapperError {
+            if case .itemNotFound = error.type {
+                return nil
+            }
+            throw UtilsSecretError.keychain(
+                message: error.message ?? "Keychain read failed")
+        }
     }
 
     // MARK: - SetPassphrase
 
-    class func setPassphrase(account: String, passphrase: String) throws {
+    class func setPassphrase(service: String, passphrase: String) throws {
         let kcw = KeychainWrapper()
         do {
             try kcw.storeGenericPasswordFor(
-                account: account,
-                service: "unlockSecret",
+                account: databaseKeyAccount,
+                service: service,
                 password: passphrase)
         } catch let error as KeychainWrapperError {
             var msg: String = "SetPassphrase command failed :"
@@ -76,23 +72,18 @@ class UtilsSecret {
 
     // MARK: - ValidatePassphrase
 
-    class func validatePassphrase(account: String, passphrase: String) -> Bool {
-        var ret: Bool = false
-        let currentPassphrase = getPassphrase(account: account)
-        if passphrase == currentPassphrase {
-            ret = true
-        }
-        return ret
+    class func validatePassphrase(service: String, passphrase: String) throws -> Bool {
+        return try getPassphrase(service: service) == passphrase
     }
 
     // MARK: - ChangePassphrase
 
-    class func changePassphrase(account: String, oldPassphrase: String,
+    class func changePassphrase(service: String, oldPassphrase: String,
                                 passphrase: String) throws -> Bool {
-        guard validatePassphrase(account: account,
-                                 passphrase: oldPassphrase) == true else { return false }
+        guard try validatePassphrase(service: service,
+                                     passphrase: oldPassphrase) else { return false }
         do {
-            try setPassphrase(account: account, passphrase: passphrase)
+            try setPassphrase(service: service, passphrase: passphrase)
             return true
         } catch UtilsSecretError.setPassphrase(let message) {
             throw UtilsSecretError.changePassphrase(message: message)
@@ -115,12 +106,11 @@ class UtilsSecret {
                 throw UtilsSecretError.setEncryptionSecret(message: msg)
             }
             // store encrypted passphrase
-            let account = "\(prefix)_\(oldAccount)"
-            if !getPassphrase(account: account).isEmpty {
+            if try isPassphrase(service: prefix) {
                 let msg: String = "passphrase already stored in keychain"
                 throw UtilsSecretError.setEncryptionSecret(message: msg)
             }
-            try setPassphrase(account: account, passphrase: passphrase)
+            try setPassphrase(service: prefix, passphrase: passphrase)
 
             // get the list of databases
             let databaseURL: URL = try UtilsFile.getDatabasesUrl().absoluteURL
@@ -132,7 +122,8 @@ class UtilsSecret {
                 for file: String in dbList {
                     let state: State = UtilsSQLCipher
                         .getDatabaseState(databaseLocation: databaseLocation,
-                                          databaseName: file, account: account)
+                                          databaseName: file,
+                                          keychainService: prefix)
                     if state.rawValue == "ENCRYPTEDGLOBALSECRET" {
                         let globalData: GlobalSQLite = GlobalSQLite()
                         let password: String = globalData.secret
@@ -157,6 +148,8 @@ class UtilsSecret {
                 throw UtilsSecretError.setEncryptionSecret(message: msg)
             }
         } catch UtilsSecretError.setPassphrase(let message) {
+            throw UtilsSecretError.setEncryptionSecret(message: message)
+        } catch UtilsSecretError.keychain(let message) {
             throw UtilsSecretError.setEncryptionSecret(message: message)
         } catch UtilsFileError.getFilePathFailed {
             let msg: String = "Failed when getting a file path"
@@ -186,13 +179,12 @@ class UtilsSecret {
                     "be empty"
                 throw UtilsSecretError.changeEncryptionSecret(message: msg)
             }
-            let account = "\(prefix)_\(oldAccount)"
-            guard try isPassphrase(account: account) == true else {
+            guard try isPassphrase(service: prefix) else {
                 let msg: String = "Encryption secret has not been set"
                 throw UtilsSecretError.changeEncryptionSecret(message: msg)
             }
-            guard validatePassphrase(account: account,
-                                     passphrase: oldPassphrase) == true else {
+            guard try validatePassphrase(service: prefix,
+                                         passphrase: oldPassphrase) else {
                 let msg: String = "Given oldpassphrase is wrong"
                 throw UtilsSecretError.changeEncryptionSecret(message: msg)
             }
@@ -207,7 +199,8 @@ class UtilsSecret {
                 for file: String in dbList {
                     let state: State = UtilsSQLCipher
                         .getDatabaseState(databaseLocation: databaseLocation,
-                                          databaseName: file, account: account)
+                                          databaseName: file,
+                                          keychainService: prefix)
                     if state.rawValue == "ENCRYPTEDSECRET" {
                         let dbPath: String  = try UtilsFile
                             .getFilePath(databaseLocation: databaseLocation,
@@ -233,10 +226,12 @@ class UtilsSecret {
             }
 
             // store encrypted passphrase
-            try setPassphrase(account: account, passphrase: passphrase)
+            try setPassphrase(service: prefix, passphrase: passphrase)
 
         } catch UtilsSecretError.setPassphrase(let message) {
             throw UtilsSecretError.setEncryptionSecret(message: message)
+        } catch UtilsSecretError.keychain(let message) {
+            throw UtilsSecretError.changeEncryptionSecret(message: message)
         }
 
     }
@@ -251,13 +246,16 @@ class UtilsSecret {
                 throw UtilsSecretError.setEncryptionSecret(message: msg)
             }
             // clear encrypted passphrase
-            let account = "\(prefix)_\(oldAccount)"
-            if !getPassphrase(account: account).isEmpty {
-                try setPassphrase(account: account, passphrase: "")
-            }
+            let kcw = KeychainWrapper()
+            try kcw.deleteGenericPasswordFor(
+                account: databaseKeyAccount,
+                service: prefix)
 
         } catch UtilsSecretError.setPassphrase(let message) {
             throw UtilsSecretError.clearEncryptionSecret(message: message)
+        } catch let error as KeychainWrapperError {
+            throw UtilsSecretError.clearEncryptionSecret(
+                message: error.message ?? "Keychain delete failed")
         }
 
     }
@@ -275,9 +273,7 @@ class UtilsSecret {
             throw UtilsSecretError.checkEncryptionSecret(message: msg)
         }
         // get encrypted passphrase
-        let account = "\(prefix)_\(oldAccount)"
-        let storedPassPhrase = getPassphrase(account: account)
-        if storedPassPhrase.isEmpty {
+        guard let storedPassPhrase = try getPassphrase(service: prefix) else {
             let msg: String = "no passphrase stored in keychain"
             throw UtilsSecretError.checkEncryptionSecret(message: msg)
         }

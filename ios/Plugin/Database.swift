@@ -41,7 +41,7 @@ class Database {
     var mode: String
     var vUpgDict: [Int: [String: Any]]
     var databaseLocation: String
-    var account: String
+    var keychainService: String
     var path: String = ""
     var mDb: OpaquePointer?
     let globalData: GlobalSQLite = GlobalSQLite()
@@ -53,13 +53,13 @@ class Database {
     // MARK: - Init
     init(databaseLocation: String, databaseName: String,
          encrypted: Bool, isEncryption: Bool,
-         account: String, mode: String, version: Int, readonly: Bool,
+         keychainService: String, mode: String, version: Int, readonly: Bool,
          vUpgDict: [Int: [String: Any]] = [:]
     ) throws {
         self.dbVersion = version
         self.encrypted = encrypted
         self.isEncryption = isEncryption
-        self.account = account
+        self.keychainService = keychainService
         self.dbName = databaseName
         self.mode = mode
         self.vUpgDict = vUpgDict
@@ -110,12 +110,12 @@ class Database {
         if isEncryption && encrypted && (mode == "secret"
                                             || mode == "encryption"
                                             || mode == "decryption") {
-            let isPassphrase = try UtilsSecret.isPassphrase(account: account)
-            if !isPassphrase {
+            guard let storedPassword = try UtilsSecret.getPassphrase(
+                service: keychainService) else {
                 let msg: String = "No Passphrase stored"
                 throw DatabaseError.open(message: msg)
             }
-            password = UtilsSecret.getPassphrase(account: account)
+            password = storedPassword
         }
         if mode == "encryption" {
             if isEncryption {
@@ -703,7 +703,7 @@ class Database {
                 retObj["overwrite"] = true
                 let base64Str = try UtilsJson.encryptDictionaryToBase64(
                     retObj,
-                    forAccount: account)
+                    forKeychainService: keychainService)
                 retObj = [:]
                 retObj["expData"] = base64Str
             }

@@ -7,8 +7,9 @@
 //  Copyright (c) 2020 Razeware LLC
 
 import Foundation
+import Security
 
-struct KeychainWrapperError: Error {
+struct KeychainWrapperError: LocalizedError {
     var message: String?
     var type: KeychainErrorType
 
@@ -36,64 +37,54 @@ struct KeychainWrapperError: Error {
         self.message = message
         self.type = type
     }
+
+    var errorDescription: String? {
+        return message ?? "Keychain operation failed"
+    }
 }
 
-class KeychainWrapper {
+final class KeychainWrapper {
+    private func identityQuery(account: String, service: String) -> [String: Any] {
+        return [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrAccount as String: account,
+            kSecAttrService as String: service,
+            kSecAttrSynchronizable as String: false
+        ]
+    }
+
     func storeGenericPasswordFor(
         account: String,
         service: String,
         password: String
     ) throws {
-        if password.isEmpty {
-            try deleteGenericPasswordFor(account: account, service: service)
-            return
-        }
-        guard let passwordData = password.data(using: .utf8) else {
-            print("Error converting value to data.")
+        guard !password.isEmpty,
+              let passwordData = password.data(using: .utf8) else {
             throw KeychainWrapperError(type: .badData)
         }
-        // 1
-        let query: [String: Any] = [
-            // 2
-            kSecClass as String: kSecClassGenericPassword,
-            // 3
-            kSecAttrAccount as String: account,
-            // 4
-            kSecAttrService as String: service,
-            // 5
-            kSecValueData as String: passwordData
-        ]
 
-        // 1
+        var query = identityQuery(account: account, service: service)
+        query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlocked
+        query[kSecValueData as String] = passwordData
+
         let status = SecItemAdd(query as CFDictionary, nil)
         switch status {
-        // 2
         case errSecSuccess:
-            break
+            return
         case errSecDuplicateItem:
             try updateGenericPasswordFor(
                 account: account,
                 service: service,
                 password: password)
-        // 3
         default:
             throw KeychainWrapperError(status: status, type: .servicesError)
         }
     }
 
     func getGenericPasswordFor(account: String, service: String) throws -> String {
-        let query: [String: Any] = [
-            // 1
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrAccount as String: account,
-            kSecAttrService as String: service,
-            // 2
-            kSecMatchLimit as String: kSecMatchLimitOne,
-            kSecReturnAttributes as String: true,
-
-            // 3
-            kSecReturnData as String: true
-        ]
+        var query = identityQuery(account: account, service: service)
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        query[kSecReturnData as String] = true
 
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
@@ -103,18 +94,10 @@ class KeychainWrapper {
         guard status == errSecSuccess else {
             throw KeychainWrapperError(status: status, type: .servicesError)
         }
-
-        guard let existingItem = item as? [String: Any],
-              // 2
-              let valueData = existingItem[kSecValueData as String] as? Data,
-              // 3
-              let value = String(data: valueData, encoding: .utf8)
-        else {
-            // 4
+        guard let valueData = item as? Data,
+              let value = String(data: valueData, encoding: .utf8) else {
             throw KeychainWrapperError(type: .unableToConvertToString)
         }
-
-        // 5
         return value
     }
 
@@ -123,26 +106,22 @@ class KeychainWrapper {
         service: String,
         password: String
     ) throws {
-        guard let passwordData = password.data(using: .utf8) else {
-            print("Error converting value to data.")
-            return
+        guard !password.isEmpty,
+              let passwordData = password.data(using: .utf8) else {
+            throw KeychainWrapperError(type: .badData)
         }
-        // 1
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrAccount as String: account,
-            kSecAttrService as String: service
-        ]
 
-        // 2
         let attributes: [String: Any] = [
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlocked,
             kSecValueData as String: passwordData
         ]
-
-        // 3
-        let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        let status = SecItemUpdate(
+            identityQuery(account: account, service: service) as CFDictionary,
+            attributes as CFDictionary)
         guard status != errSecItemNotFound else {
-            throw KeychainWrapperError(message: "Matching Item Not Found", type: .itemNotFound)
+            throw KeychainWrapperError(
+                message: "Matching Item Not Found",
+                type: .itemNotFound)
         }
         guard status == errSecSuccess else {
             throw KeychainWrapperError(status: status, type: .servicesError)
@@ -150,15 +129,8 @@ class KeychainWrapper {
     }
 
     func deleteGenericPasswordFor(account: String, service: String) throws {
-        // 1
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrAccount as String: account,
-            kSecAttrService as String: service
-        ]
-
-        // 2
-        let status = SecItemDelete(query as CFDictionary)
+        let status = SecItemDelete(
+            identityQuery(account: account, service: service) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw KeychainWrapperError(status: status, type: .servicesError)
         }

@@ -22,7 +22,7 @@ enum CapacitorSQLiteError: Error {
     private var internalBiometricObserver: Any?
     private var intBioMessage: String = ""
     private var call: CAPPluginCall?
-    private var account: String = oldAccount
+    private var keychainService: String = ""
     private var prefixKeychain: String = ""
 
     // swiftlint:disable function_body_length
@@ -39,7 +39,7 @@ enum CapacitorSQLiteError: Error {
         }
         if isEncryption {
             if let kcPrefix: String = config.iosKeychainPrefix {
-                account = "\(kcPrefix)_\(oldAccount)"
+                keychainService = kcPrefix
                 prefixKeychain = kcPrefix
             }
             if let isBioAuth = config.biometricAuth {
@@ -121,13 +121,13 @@ enum CapacitorSQLiteError: Error {
         }
         do {
             let isSecretExists: Bool = try UtilsSecret.isPassphrase(
-                account: account)
+                service: keychainService)
             if isSecretExists {
                 return 1
             } else {
                 return 0
             }
-        } catch UtilsSecretError.prefixPassphrase(let message) {
+        } catch UtilsSecretError.keychain(let message) {
             throw CapacitorSQLiteError.failed(message: message)
         }
     }
@@ -311,7 +311,8 @@ enum CapacitorSQLiteError: Error {
             let mDb: Database = try Database(
                 databaseLocation: databaseLocation,
                 databaseName: databasePath,
-                encrypted: false, isEncryption: isEncryption, account: account,
+                encrypted: false, isEncryption: isEncryption,
+                keychainService: keychainService,
                 mode: "no-encryption", version: version, readonly: true,
                 vUpgDict: [:])
             dbDict[connName] = mDb
@@ -371,7 +372,8 @@ enum CapacitorSQLiteError: Error {
             let mDb: Database = try Database(
                 databaseLocation: databaseLocation,
                 databaseName: "\(mDbName)SQLite.db",
-                encrypted: encrypted, isEncryption: isEncryption, account: account,
+                encrypted: encrypted, isEncryption: isEncryption,
+                keychainService: keychainService,
                 mode: mode, version: version, readonly: readonly,
                 vUpgDict: vUpgDict)
 
@@ -704,7 +706,7 @@ enum CapacitorSQLiteError: Error {
             let state: State = UtilsSQLCipher
                 .getDatabaseState(databaseLocation: databaseLocation,
                                   databaseName: mDbName + "SQLite.db",
-                                  account: account)
+                                  keychainService: keychainService)
             if state.rawValue == "ENCRYPTEDGLOBALSECRET" || state.rawValue == "ENCRYPTEDSECRET" {
                 return 1
             }
@@ -1030,7 +1032,7 @@ enum CapacitorSQLiteError: Error {
                 // check the state of the DB
                 let state: State = UtilsSQLCipher.getDatabaseState(databaseLocation: databaseLocation,
                                                                    databaseName: "\(mDbName)SQLite.db",
-                                                                   account: account)
+                                                                   keychainService: keychainService)
                 if !isEncryption &&
                     (state.rawValue == "ENCRYPTEDGLOBALSECRET" ||
                         state.rawValue == "ENCRYPTEDSECRET") {
@@ -1116,7 +1118,7 @@ enum CapacitorSQLiteError: Error {
                 let dict: [String: Any] = try
                     UtilsJson.decryptBase64ToDictionary(
                         encryptJson[0].expData,
-                        forAccount: account)
+                        forKeychainService: keychainService)
                 importData = ImportData(jsonDict: dict)
             } catch let error {
                 var msg: String = "Encrypted Json Object not Valid "
@@ -1160,7 +1162,7 @@ enum CapacitorSQLiteError: Error {
             mDb = try Database(
                 databaseLocation: databaseLocation, databaseName: dbName,
                 encrypted: encrypted, isEncryption: isEncryption,
-                account: account,
+                keychainService: keychainService,
                 mode: inMode, version: version, readonly: false,
                 vUpgDict: [:])
             if overwrite && mode == "full" {

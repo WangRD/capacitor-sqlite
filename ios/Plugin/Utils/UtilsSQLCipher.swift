@@ -50,7 +50,7 @@ class UtilsSQLCipher {
 
     class func getDatabaseState(databaseLocation: String,
                                 databaseName: String,
-                                account: String) -> State {
+                                keychainService: String) -> State {
         do {
             let path: String  = try UtilsFile
                 .getFilePath(databaseLocation: databaseLocation,
@@ -64,7 +64,7 @@ class UtilsSQLCipher {
                     if message == "Open" {
                         do {
                             try openDBStoredPassword(dBPath: path,
-                                                     account: account)
+                                                     keychainService: keychainService)
                             return State.ENCRYPTEDSECRET
                         } catch UtilsSQLCipherError
                                     .openDBStoredPassword(let message) {
@@ -118,11 +118,14 @@ class UtilsSQLCipher {
 
     // MARK: - openDBStoredPassword
 
-    class func openDBStoredPassword(dBPath: String, account: String)
+    class func openDBStoredPassword(dBPath: String, keychainService: String)
     throws {
         do {
-            let password: String = UtilsSecret
-                .getPassphrase(account: account)
+            guard let password = try UtilsSecret.getPassphrase(
+                service: keychainService) else {
+                throw UtilsSQLCipherError.openDBStoredPassword(
+                    message: "Missing keychain secret")
+            }
             let oDb: OpaquePointer? = try openOrCreateDatabase(
                 filename: dBPath, password: password, readonly: true)
             try close(oDB: oDb)
@@ -133,6 +136,8 @@ class UtilsSQLCipher {
         } catch UtilsSQLCipherError.close(_) {
             throw UtilsSQLCipherError
             .openDBStoredPassword(message: "Close")
+        } catch UtilsSecretError.keychain(let message) {
+            throw UtilsSQLCipherError.openDBStoredPassword(message: message)
         }
 
     }
