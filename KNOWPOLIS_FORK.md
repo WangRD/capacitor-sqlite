@@ -24,6 +24,9 @@ SHA in the application repository.
 - Do not merge upstream releases into this branch. Rebase the security changes
   onto a reviewed upstream tag in a new branch and repeat all gates.
 - Run the JavaScript build on every change.
+- Keep the standard npm `prepare` lifecycle so installs from an immutable Git
+  commit build the ignored `dist` artifacts instead of requiring app-side path
+  mappings or checked-in generated files.
 - Before updating the application pin, run SwiftLint and the `PluginTests`
   scheme on the supported macOS/Xcode toolchain and retain the test result.
 - Verify the final behavior on an iPhone, including locked-device access,
