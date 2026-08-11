@@ -1,85 +1,129 @@
 import Security
 import XCTest
+#if canImport(CapacitorSQLitePlugin)
+@testable import CapacitorSQLitePlugin
+#else
 @testable import Plugin
+#endif
 
-class CapacitorSQLiteTests: XCTestCase {
+private final class TestKeychainSecurityClient: KeychainSecurityClient {
+    private(set) var addedQueries: [[String: Any]] = []
+    private(set) var matchedQueries: [[String: Any]] = []
+    private(set) var deletedQueries: [[String: Any]] = []
+    private var values: [String: Data] = [:]
 
+    private func dictionary(_ value: CFDictionary) -> [String: Any] {
+        value as NSDictionary as? [String: Any] ?? [:]
+    }
+
+    private func key(_ query: [String: Any]) -> String {
+        let account = query[kSecAttrAccount as String] as? String ?? ""
+        let service = query[kSecAttrService as String] as? String ?? ""
+        return "\(service)|\(account)"
+    }
+
+    func seed(account: String, service: String, password: String) {
+        values["\(service)|\(account)"] = Data(password.utf8)
+    }
+
+    func add(_ query: CFDictionary) -> OSStatus {
+        let query = dictionary(query)
+        addedQueries.append(query)
+        let itemKey = key(query)
+        guard values[itemKey] == nil else { return errSecDuplicateItem }
+        guard let data = query[kSecValueData as String] as? Data else { return errSecParam }
+        values[itemKey] = data
+        return errSecSuccess
+    }
+
+    func copyMatching(_ query: CFDictionary,
+                      result: UnsafeMutablePointer<CFTypeRef?>) -> OSStatus {
+        let query = dictionary(query)
+        matchedQueries.append(query)
+        guard let data = values[key(query)] else { return errSecItemNotFound }
+        result.pointee = data as CFData
+        return errSecSuccess
+    }
+
+    func update(_ query: CFDictionary, attributes: CFDictionary) -> OSStatus {
+        let query = dictionary(query)
+        let itemKey = key(query)
+        guard values[itemKey] != nil else { return errSecItemNotFound }
+        guard let data = dictionary(attributes)[kSecValueData as String] as? Data else {
+            return errSecParam
+        }
+        values[itemKey] = data
+        return errSecSuccess
+    }
+
+    func delete(_ query: CFDictionary) -> OSStatus {
+        let query = dictionary(query)
+        deletedQueries.append(query)
+        return values.removeValue(forKey: key(query)) == nil ? errSecItemNotFound : errSecSuccess
+    }
+}
+
+final class CapacitorSQLiteTests: XCTestCase {
     func testEcho() {
-        // This is an example of a functional test case for a plugin.
-        // Use XCTAssert and related functions to verify your tests produce the correct results.
-
-        let implementation = CapacitorSQLite()
-        let value = "Hello, World!"
-        let result = implementation.echo(value)
-
-        XCTAssertEqual(value, result)
+        let implementation = CapacitorSQLite(config: SqliteConfig())
+        XCTAssertEqual(implementation.echo("Hello, World!"), "Hello, World!")
     }
 
     func testDatabaseSecretUsesRecoverableWhenUnlockedProtection() throws {
-        let service = "com.funmatter.knowpolis.tests.\(UUID().uuidString)"
-        let wrapper = KeychainWrapper()
-        defer {
-            try? wrapper.deleteGenericPasswordFor(
-                account: databaseKeyAccount,
-                service: service)
-        }
+        let client = TestKeychainSecurityClient()
+        let wrapper = KeychainWrapper(securityClient: client)
 
         try wrapper.storeGenericPasswordFor(
             account: databaseKeyAccount,
-            service: service,
+            service: "com.funmatter.knowpolis.database",
             password: "test-secret")
 
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrAccount as String: databaseKeyAccount,
-            kSecAttrService as String: service,
-            kSecAttrSynchronizable as String: false,
-            kSecReturnAttributes as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne
-        ]
-        var item: CFTypeRef?
+        let query = try XCTUnwrap(client.addedQueries.first)
+        XCTAssertEqual(query[kSecAttrAccount as String] as? String, databaseKeyAccount)
         XCTAssertEqual(
-            SecItemCopyMatching(query as CFDictionary, &item),
-            errSecSuccess)
-        let attributes = try XCTUnwrap(item as? [String: Any])
+            query[kSecAttrService as String] as? String,
+            "com.funmatter.knowpolis.database")
+        XCTAssertEqual(query[kSecAttrSynchronizable as String] as? Bool, false)
         XCTAssertEqual(
-            attributes[kSecAttrAccessible as String] as? String,
+            query[kSecAttrAccessible as String] as? String,
             kSecAttrAccessibleWhenUnlocked as String)
     }
 
     func testMissingCurrentSecretDoesNotMigrateLegacyAccount() throws {
-        let currentService = "com.funmatter.knowpolis.tests.\(UUID().uuidString)"
-        let legacyService = "unlockSecret"
-        let legacyAccount = "CapacitorSQLitePlugin"
-        let wrapper = KeychainWrapper()
-        defer {
-            try? wrapper.deleteGenericPasswordFor(
-                account: databaseKeyAccount,
-                service: currentService)
-            try? wrapper.deleteGenericPasswordFor(
-                account: legacyAccount,
-                service: legacyService)
-        }
+        let client = TestKeychainSecurityClient()
+        client.seed(account: "CapacitorSQLitePlugin",
+                    service: "unlockSecret",
+                    password: "legacy-secret")
+        let wrapper = KeychainWrapper(securityClient: client)
+        let currentService = "com.funmatter.knowpolis.database"
 
-        try wrapper.storeGenericPasswordFor(
-            account: legacyAccount,
-            service: legacyService,
-            password: "legacy-secret")
-
-        XCTAssertFalse(try UtilsSecret.isPassphrase(service: currentService))
-        XCTAssertNil(try UtilsSecret.getPassphrase(service: currentService))
+        XCTAssertFalse(try UtilsSecret.isPassphrase(
+            service: currentService,
+            keychain: wrapper))
+        XCTAssertNil(try UtilsSecret.getPassphrase(
+            service: currentService,
+            keychain: wrapper))
+        XCTAssertTrue(client.matchedQueries.allSatisfy {
+            $0[kSecAttrAccount as String] as? String == databaseKeyAccount
+                && $0[kSecAttrService as String] as? String == currentService
+        })
     }
 
     func testClearSecretDeletesExactKeychainItem() throws {
-        let service = "com.funmatter.knowpolis.tests.\(UUID().uuidString)"
-        try UtilsSecret.setPassphrase(
-            service: service,
-            passphrase: "test-secret")
+        let client = TestKeychainSecurityClient()
+        let wrapper = KeychainWrapper(securityClient: client)
+        let service = "com.funmatter.knowpolis.database"
+        client.seed(account: databaseKeyAccount, service: service, password: "test-secret")
 
         try UtilsSecret.clearEncryptionSecret(
             prefix: service,
-            databaseLocation: "Documents")
+            databaseLocation: "Documents",
+            keychain: wrapper)
 
-        XCTAssertNil(try UtilsSecret.getPassphrase(service: service))
+        XCTAssertNil(try UtilsSecret.getPassphrase(service: service, keychain: wrapper))
+        let query = try XCTUnwrap(client.deletedQueries.first)
+        XCTAssertEqual(query[kSecAttrAccount as String] as? String, databaseKeyAccount)
+        XCTAssertEqual(query[kSecAttrService as String] as? String, service)
+        XCTAssertEqual(query[kSecAttrSynchronizable as String] as? Bool, false)
     }
 }

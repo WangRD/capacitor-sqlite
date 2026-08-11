@@ -43,7 +43,40 @@ struct KeychainWrapperError: LocalizedError {
     }
 }
 
+protocol KeychainSecurityClient {
+    func add(_ query: CFDictionary) -> OSStatus
+    func copyMatching(_ query: CFDictionary,
+                      result: UnsafeMutablePointer<CFTypeRef?>) -> OSStatus
+    func update(_ query: CFDictionary, attributes: CFDictionary) -> OSStatus
+    func delete(_ query: CFDictionary) -> OSStatus
+}
+
+struct SystemKeychainSecurityClient: KeychainSecurityClient {
+    func add(_ query: CFDictionary) -> OSStatus {
+        SecItemAdd(query, nil)
+    }
+
+    func copyMatching(_ query: CFDictionary,
+                      result: UnsafeMutablePointer<CFTypeRef?>) -> OSStatus {
+        SecItemCopyMatching(query, result)
+    }
+
+    func update(_ query: CFDictionary, attributes: CFDictionary) -> OSStatus {
+        SecItemUpdate(query, attributes)
+    }
+
+    func delete(_ query: CFDictionary) -> OSStatus {
+        SecItemDelete(query)
+    }
+}
+
 final class KeychainWrapper {
+    private let securityClient: KeychainSecurityClient
+
+    init(securityClient: KeychainSecurityClient = SystemKeychainSecurityClient()) {
+        self.securityClient = securityClient
+    }
+
     private func identityQuery(account: String, service: String) -> [String: Any] {
         return [
             kSecClass as String: kSecClassGenericPassword,
@@ -67,7 +100,7 @@ final class KeychainWrapper {
         query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlocked
         query[kSecValueData as String] = passwordData
 
-        let status = SecItemAdd(query as CFDictionary, nil)
+        let status = securityClient.add(query as CFDictionary)
         switch status {
         case errSecSuccess:
             return
@@ -87,7 +120,8 @@ final class KeychainWrapper {
         query[kSecReturnData as String] = true
 
         var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        let status = securityClient.copyMatching(query as CFDictionary,
+                                                 result: &item)
         guard status != errSecItemNotFound else {
             throw KeychainWrapperError(type: .itemNotFound)
         }
@@ -115,9 +149,9 @@ final class KeychainWrapper {
             kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlocked,
             kSecValueData as String: passwordData
         ]
-        let status = SecItemUpdate(
+        let status = securityClient.update(
             identityQuery(account: account, service: service) as CFDictionary,
-            attributes as CFDictionary)
+            attributes: attributes as CFDictionary)
         guard status != errSecItemNotFound else {
             throw KeychainWrapperError(
                 message: "Matching Item Not Found",
@@ -129,7 +163,7 @@ final class KeychainWrapper {
     }
 
     func deleteGenericPasswordFor(account: String, service: String) throws {
-        let status = SecItemDelete(
+        let status = securityClient.delete(
             identityQuery(account: account, service: service) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw KeychainWrapperError(status: status, type: .servicesError)

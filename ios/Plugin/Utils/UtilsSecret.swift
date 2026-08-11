@@ -24,20 +24,21 @@ class UtilsSecret {
 
     // MARK: - IsPassphrase
 
-    class func isPassphrase(service: String) throws -> Bool {
-        return try getPassphrase(service: service) != nil
+    class func isPassphrase(service: String,
+                            keychain: KeychainWrapper = KeychainWrapper()) throws -> Bool {
+        return try getPassphrase(service: service, keychain: keychain) != nil
     }
 
     // MARK: - GetPassphrase
 
-    class func getPassphrase(service: String) throws -> String? {
+    class func getPassphrase(service: String,
+                             keychain: KeychainWrapper = KeychainWrapper()) throws -> String? {
         guard !service.isEmpty else {
             throw UtilsSecretError.keychain(
                 message: "Keychain service must not be empty")
         }
-        let kcw = KeychainWrapper()
         do {
-            return try kcw.getGenericPasswordFor(
+            return try keychain.getGenericPasswordFor(
                 account: databaseKeyAccount,
                 service: service)
         } catch let error as KeychainWrapperError {
@@ -51,10 +52,10 @@ class UtilsSecret {
 
     // MARK: - SetPassphrase
 
-    class func setPassphrase(service: String, passphrase: String) throws {
-        let kcw = KeychainWrapper()
+    class func setPassphrase(service: String, passphrase: String,
+                             keychain: KeychainWrapper = KeychainWrapper()) throws {
         do {
-            try kcw.storeGenericPasswordFor(
+            try keychain.storeGenericPasswordFor(
                 account: databaseKeyAccount,
                 service: service,
                 password: passphrase)
@@ -239,15 +240,15 @@ class UtilsSecret {
 
     // MARK: - ClearEncryptionSecret
 
-    class func clearEncryptionSecret(prefix: String, databaseLocation: String) throws {
+    class func clearEncryptionSecret(prefix: String, databaseLocation: String,
+                                      keychain: KeychainWrapper = KeychainWrapper()) throws {
         do {
             if prefix.isEmpty {
                 let msg: String = "keychain prefix must not be empty"
                 throw UtilsSecretError.setEncryptionSecret(message: msg)
             }
             // clear encrypted passphrase
-            let kcw = KeychainWrapper()
-            try kcw.deleteGenericPasswordFor(
+            try keychain.deleteGenericPasswordFor(
                 account: databaseKeyAccount,
                 service: prefix)
 
