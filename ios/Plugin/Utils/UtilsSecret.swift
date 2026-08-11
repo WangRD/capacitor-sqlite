@@ -240,8 +240,11 @@ class UtilsSecret {
 
     // MARK: - ClearEncryptionSecret
 
-    class func clearEncryptionSecret(prefix: String, databaseLocation: String,
-                                      keychain: KeychainWrapper = KeychainWrapper()) throws {
+    class func clearEncryptionSecret(
+        prefix: String,
+        databaseLocation: String,
+        keychain: KeychainWrapper = KeychainWrapper()
+    ) throws {
         do {
             if prefix.isEmpty {
                 let msg: String = "keychain prefix must not be empty"
